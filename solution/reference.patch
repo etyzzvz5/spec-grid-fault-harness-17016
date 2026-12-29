@@ -1,0 +1,339 @@
+diff --git a/environment/app/reserve.py b/environment/app/reserve.py
+index da9b098..3ae5673 100644
+--- a/environment/app/reserve.py
++++ b/environment/app/reserve.py
+@@ -9,10 +9,31 @@ correctable in the next forecast.
+ 
+ from __future__ import annotations
+ 
++import math
++import statistics
++
++MARGIN_FRACTION = 0.02
++
++
++def _absolute_quantile(errors, quantile):
++    if not errors:
++        return 0.0
++    ordered = sorted(abs(float(e)) for e in errors)
++    rank = math.ceil(quantile * len(ordered))
++    index = min(max(rank, 1), len(ordered)) - 1
++    return ordered[index]
++
+ 
+ def required_reserve_mw(forecast_errors_mw, peak_load_mw, quantile=0.9):
+-    """Megawatts of reserve the desk should hold."""
+-    return round(0.03 * float(peak_load_mw), 4)
++    """Megawatts of reserve the desk should hold.
++
++    The error quantile term grows with observed volatility, so
++    reserve is deepest exactly on the days forecasts miss most. A
++    small peak margin remains even with a perfect error history.
++    """
++    error_term = _absolute_quantile(forecast_errors_mw, quantile)
++    margin_term = MARGIN_FRACTION * float(peak_load_mw)
++    return round(error_term + margin_term, 4)
+ 
+ 
+ def reserve_status(available_mw, forecast_errors_mw, peak_load_mw):
+@@ -26,16 +47,20 @@ def reserve_status(available_mw, forecast_errors_mw, peak_load_mw):
+         "required_mw": round(required, 4),
+         "available_mw": round(float(available_mw), 4),
+         "shortfall_mw": round(shortfall, 4),
+-        "alert": False,
++        "alert": float(available_mw) < required,
+         "margin_pct": round(margin, 3),
+     }
+ 
+ 
+ def forecast_bias(forecast_errors_mw):
+     """Systematic signed bias in the error samples, in megawatts."""
+-    return 0.0
++    if not forecast_errors_mw:
++        return 0.0
++    return round(statistics.fmean(
++        float(e) for e in forecast_errors_mw), 4)
+ 
+ 
+ def adjusted_forecast(forecast_mw, forecast_errors_mw):
+     """Forecast corrected for the observed systematic bias."""
+-    return round(float(forecast_mw), 4)
++    return round(float(forecast_mw)
++                 + forecast_bias(forecast_errors_mw), 4)
+diff --git a/environment/app/switching.py b/environment/app/switching.py
+index 779b20c..f2db122 100644
+--- a/environment/app/switching.py
++++ b/environment/app/switching.py
+@@ -9,26 +9,58 @@ enough power and enough stored energy.
+ 
+ from __future__ import annotations
+ 
++PHASE_LIMIT_DEG = 10.0
++FREQ_LIMIT_HZ = 0.2
++VOLTAGE_LIMIT_PCT = 5.0
++MIN_RIDE_MINUTES = 5.0
++
+ 
+ def phase_difference(angle_a_deg, angle_b_deg):
+-    """Signed phase difference from b to a, in degrees."""
+-    return float(angle_a_deg) - float(angle_b_deg)
++    """Signed phase difference from b to a, wrapped to 180 degrees."""
++    diff = (float(angle_a_deg) - float(angle_b_deg) + 180.0) % 360.0
++    return diff - 180.0
+ 
+ 
+ def plan_island_reconnect(phase_a_deg, phase_b_deg, freq_diff_hz,
+                           voltage_diff_pct, critical_load_kw,
+                           battery_kw, battery_kwh):
+-    """Decide whether the tie breaker may close, and in what order."""
++    """Decide whether the tie breaker may close, and in what order.
++
++    The plan is refused, with no closing step, when any sync
++    quantity is outside its limit. Critical load counts as supplied
++    only when battery power covers the load and stored energy rides
++    through at least the minimum wait.
++    """
+     diff = phase_difference(phase_a_deg, phase_b_deg)
+     if critical_load_kw > 0:
+         ride = battery_kwh / critical_load_kw * 60.0
++        supplied = (battery_kw >= critical_load_kw
++                    and ride >= MIN_RIDE_MINUTES)
+     else:
+         ride = 0.0
++        supplied = True
++    reasons = []
++    if abs(diff) > PHASE_LIMIT_DEG:
++        reasons.append("phase difference outside sync limit")
++    if abs(freq_diff_hz) > FREQ_LIMIT_HZ:
++        reasons.append("frequency difference outside sync limit")
++    if abs(voltage_diff_pct) > VOLTAGE_LIMIT_PCT:
++        reasons.append("voltage difference outside sync limit")
++    if reasons:
++        return {
++            "approved": False,
++            "steps": ["hold_island", "resync_attempt"],
++            "reason": "; ".join(reasons),
++            "phase_diff_deg": round(diff, 4),
++            "critical_supplied": supplied,
++            "ride_through_minutes": round(ride, 3),
++        }
+     return {
+         "approved": True,
+-        "steps": ["close_tie_breaker"],
+-        "reason": "closed",
++        "steps": ["verify_sync", "close_tie_breaker",
++                  "ramp_transfer", "open_island_source"],
++        "reason": "within sync limits",
+         "phase_diff_deg": round(diff, 4),
+-        "critical_supplied": True,
++        "critical_supplied": supplied,
+         "ride_through_minutes": round(ride, 3),
+     }
+diff --git a/environment/app/telemetry.py b/environment/app/telemetry.py
+index 8c6f0aa..c871803 100644
+--- a/environment/app/telemetry.py
++++ b/environment/app/telemetry.py
+@@ -6,41 +6,81 @@ estimator returns the bus voltage estimate, the sensors it flagged
+ as drifting, how many readings it used, and the largest residual it
+ saw. A second helper watches a residual series over time and
+ reports whether the sensor behind it is drifting.
++
++Drift handling is residual based: a sensor whose residual sits far
++from the median residual, scaled by the median absolute deviation,
++is flagged and excluded before the weighted estimate is formed, so
++one drifting sensor cannot pull the state estimate with it.
+ """
+ 
+ from __future__ import annotations
+ 
++import statistics
++
++RESIDUAL_FLOOR_V = 0.5
++MAD_FACTOR = 6.0
++DRIFT_SLOPE_THRESHOLD = 0.04
++DRIFT_EXCURSION_V = 0.35
++
++
++def _weight(reading):
++    weight = float(reading.get("weight", 1.0))
++    return weight if weight > 0 else 0.0
++
+ 
+ def estimate_bus_voltage(readings):
+-    """Weighted mean of every reading, drifting sensors included."""
++    """Estimate bus voltage, excluding residual outlier sensors."""
+     if not readings:
+         return {"estimate": 0.0, "flagged": [], "used": 0,
+                 "residual_max": 0.0}
+-    total_weight = sum(float(r.get("weight", 1.0)) for r in readings)
++    residuals = [float(r["value"]) - float(r["predicted"])
++                 for r in readings]
++    centre = statistics.median(residuals)
++    deviations = [abs(residual - centre) for residual in residuals]
++    mad = statistics.median(deviations)
++    threshold = max(RESIDUAL_FLOOR_V, MAD_FACTOR * 1.4826 * mad)
++    flagged = []
++    kept = []
++    for reading, deviation in zip(readings, deviations):
++        if deviation > threshold:
++            flagged.append(reading["sensor"])
++        else:
++            kept.append(reading)
++    if not kept:
++        kept = [r for r, d in zip(readings, deviations)
++                if d <= RESIDUAL_FLOOR_V] or list(readings)
++        flagged = [r["sensor"] for r in readings if r not in kept]
++    total_weight = sum(_weight(r) for r in kept)
+     if total_weight <= 0:
+-        total_weight = float(len(readings))
+-        weights = [1.0] * len(readings)
++        estimate = statistics.fmean(float(r["value"]) for r in kept)
+     else:
+-        weights = [float(r.get("weight", 1.0)) for r in readings]
+-    estimate = sum(w * float(r["value"])
+-                   for w, r in zip(weights, readings)) / total_weight
+-    residual_max = max(abs(float(r["value"]) - float(r["predicted"]))
+-                       for r in readings)
+-    return {"estimate": round(estimate, 4), "flagged": [],
+-            "used": len(readings), "residual_max": round(residual_max, 4)}
++        estimate = sum(_weight(r) * float(r["value"])
++                       for r in kept) / total_weight
++    return {"estimate": round(estimate, 4), "flagged": flagged,
++            "used": len(kept),
++            "residual_max": round(max(abs(r) for r in residuals), 4)}
+ 
+ 
+ def detect_drift(residual_series):
+     """Report drift slope for one sensor residual series.
+ 
+-    The series holds one residual per sample interval. Returns the
+-    slope per interval, whether the sensor counts as drifting, and
+-    the final residual.
++    Least squares slope over the sample index. A sensor counts as
++    drifting when the slope magnitude clears the per step threshold
++    and the fitted excursion across the window is material, which
++    keeps flat measurement noise from raising drift alarms.
+     """
+     series = [float(x) for x in residual_series]
+     if len(series) < 2:
+         return {"slope_per_step": 0.0, "drifting": False,
+                 "end_residual": series[-1] if series else 0.0}
+-    slope = (series[-1] - series[0]) / len(series)
+-    return {"slope_per_step": round(slope, 6), "drifting": False,
++    count = len(series)
++    mean_x = (count - 1) / 2.0
++    mean_y = statistics.fmean(series)
++    denom = sum((i - mean_x) ** 2 for i in range(count))
++    slope = sum((i - mean_x) * (y - mean_y)
++                for i, y in enumerate(series)) / denom
++    excursion = abs(slope) * (count - 1)
++    drifting = (abs(slope) > DRIFT_SLOPE_THRESHOLD
++                and excursion > DRIFT_EXCURSION_V)
++    return {"slope_per_step": round(slope, 6), "drifting": drifting,
+             "end_residual": round(series[-1], 4)}
+diff --git a/environment/app/topology.py b/environment/app/topology.py
+index 60f7c34..b68bc32 100644
+--- a/environment/app/topology.py
++++ b/environment/app/topology.py
+@@ -6,19 +6,38 @@ current and voltage. Isolation must cover the faulted feeder and
+ the subtree below it while healthy feeders stay energized, and
+ restoration must bring parents back before their children with
+ critical feeders first among those ready.
++
++Actual breaker state follows measurement evidence: load current
++proves a closed path, a dead feeder with neither current nor
++voltage proves an open one, and an energized feeder without load
++keeps its reported state.
+ """
+ 
+ from __future__ import annotations
+ 
++CURRENT_EVIDENCE_A = 2.0
++VOLTAGE_EVIDENCE_KV = 1.0
++
++
++def _actual_state(breaker):
++    current = float(breaker.get("current_a", 0.0))
++    voltage = float(breaker.get("voltage_kv", 0.0))
++    if current > CURRENT_EVIDENCE_A:
++        return "closed"
++    if voltage <= VOLTAGE_EVIDENCE_KV:
++        return "open"
++    return breaker["reported"]
++
+ 
+ def actual_breaker_states(breakers):
+     """Map breaker id to its actual state, closed or open."""
+-    return {b["id"]: b["reported"] for b in breakers}
++    return {b["id"]: _actual_state(b) for b in breakers}
+ 
+ 
+ def find_mismatches(breakers):
+     """Breaker ids whose reported state disagrees with measurement."""
+-    return []
++    return sorted(b["id"] for b in breakers
++                  if _actual_state(b) != b["reported"])
+ 
+ 
+ def _children_map(feeders):
+@@ -42,16 +61,50 @@ def _subtree(feeders, root_id):
+ 
+ 
+ def isolation_scope(feeders, fault_feeder, breakers=None):
+-    """Feeders to de-energize for a fault, plus what stays live."""
+-    roots = [f["id"] for f in feeders if not f.get("parent")]
+-    isolated = []
+-    for root in roots:
+-        isolated.extend(_subtree(feeders, root))
+-    isolated = sorted(set(isolated))
+-    return {"isolated": isolated, "kept_energized": [],
+-            "boundary_breakers": []}
++    """Feeders to de-energize for a fault, plus what stays live.
++
++    The scope is the faulted feeder subtree. Boundary breakers are
++    the breakers on the edge of that subtree, the ones the operator
++    opens to separate the fault from the healthy network.
++    """
++    known = {f["id"] for f in feeders}
++    if fault_feeder not in known:
++        return {"isolated": [], "kept_energized": sorted(known),
++                "boundary_breakers": []}
++    isolated = sorted(set(_subtree(feeders, fault_feeder)))
++    isolated_set = set(isolated)
++    kept = sorted(known - isolated_set)
++    parent_of = {f["id"]: f.get("parent") for f in feeders}
++    boundary = []
++    for breaker in breakers or []:
++        feeder = breaker.get("feeder")
++        if feeder in isolated_set and parent_of.get(feeder) not in isolated_set:
++            boundary.append(breaker["id"])
++    return {"isolated": isolated, "kept_energized": kept,
++            "boundary_breakers": sorted(boundary)}
+ 
+ 
+ def restoration_order(feeders, isolated):
+-    """Order in which isolated feeders should be re-energized."""
+-    return sorted(isolated, reverse=True)
++    """Order in which isolated feeders should be re-energized.
++
++    Parents return before children. Among the feeders whose parent
++    is already back, critical feeders go first, then feeder id
++    order, so the sequence is deterministic.
++    """
++    wanted = list(dict.fromkeys(isolated))
++    wanted_set = set(wanted)
++    parent_of = {f["id"]: f.get("parent") for f in feeders}
++    critical = {f["id"]: bool(f.get("critical")) for f in feeders}
++    done = []
++    remaining = set(wanted)
++    while remaining:
++        ready = [fid for fid in remaining
++                 if parent_of.get(fid) not in wanted_set
++                 or parent_of.get(fid) in done]
++        if not ready:
++            ready = list(remaining)
++        ready.sort(key=lambda fid: (not critical.get(fid, False), fid))
++        chosen = ready[0]
++        done.append(chosen)
++        remaining.discard(chosen)
++    return done

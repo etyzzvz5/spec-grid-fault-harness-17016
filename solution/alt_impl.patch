@@ -1,0 +1,378 @@
+diff --git a/environment/app/reserve.py b/environment/app/reserve.py
+index da9b098..3d31614 100644
+--- a/environment/app/reserve.py
++++ b/environment/app/reserve.py
+@@ -1,41 +1,60 @@
+ """Reserve capacity sizing from load forecast error history.
+ 
+-Forecast errors are signed megawatt samples, actual minus forecast.
+-Required reserve must cover a high quantile of the absolute error
+-plus a small margin on peak load, alerts must fire when available
+-reserve falls short, and a systematic bias in the samples must be
+-correctable in the next forecast.
++Alternative implementation: interpolated absolute error quantile
++with a leaner peak margin, and median based bias correction, which
++resists a few extreme error samples.
+ """
+ 
+ from __future__ import annotations
+ 
++import statistics
++
++PEAK_MARGIN = 0.015
++
++
++def _interpolated_quantile(errors, quantile):
++    if not errors:
++        return 0.0
++    ordered = sorted(abs(float(e)) for e in errors)
++    if len(ordered) == 1:
++        return ordered[0]
++    position = quantile * (len(ordered) - 1)
++    lower = int(position)
++    upper = min(lower + 1, len(ordered) - 1)
++    fraction = position - lower
++    return ordered[lower] + fraction * (ordered[upper] - ordered[lower])
++
+ 
+ def required_reserve_mw(forecast_errors_mw, peak_load_mw, quantile=0.9):
+     """Megawatts of reserve the desk should hold."""
+-    return round(0.03 * float(peak_load_mw), 4)
++    return round(_interpolated_quantile(forecast_errors_mw, quantile)
++                 + PEAK_MARGIN * float(peak_load_mw), 4)
+ 
+ 
+ def reserve_status(available_mw, forecast_errors_mw, peak_load_mw):
+     """Compare available reserve against the requirement."""
+     required = required_reserve_mw(forecast_errors_mw, peak_load_mw)
+-    shortfall = max(0.0, required - float(available_mw))
+-    margin = 0.0
+-    if required > 0:
+-        margin = (float(available_mw) - required) / required * 100.0
++    available = float(available_mw)
+     return {
+         "required_mw": round(required, 4),
+-        "available_mw": round(float(available_mw), 4),
+-        "shortfall_mw": round(shortfall, 4),
+-        "alert": False,
+-        "margin_pct": round(margin, 3),
++        "available_mw": round(available, 4),
++        "shortfall_mw": round(max(0.0, required - available), 4),
++        "alert": available < required,
++        "margin_pct": round(
++            (available - required) / required * 100.0, 3)
++        if required > 0 else 0.0,
+     }
+ 
+ 
+ def forecast_bias(forecast_errors_mw):
+     """Systematic signed bias in the error samples, in megawatts."""
+-    return 0.0
++    if not forecast_errors_mw:
++        return 0.0
++    return round(statistics.median(
++        float(e) for e in forecast_errors_mw), 4)
+ 
+ 
+ def adjusted_forecast(forecast_mw, forecast_errors_mw):
+     """Forecast corrected for the observed systematic bias."""
+-    return round(float(forecast_mw), 4)
++    return round(float(forecast_mw)
++                 + forecast_bias(forecast_errors_mw), 4)
+diff --git a/environment/app/switching.py b/environment/app/switching.py
+index 779b20c..8587ecd 100644
+--- a/environment/app/switching.py
++++ b/environment/app/switching.py
+@@ -1,18 +1,26 @@
+ """Island reconnection switching for the microgrid tie breaker.
+ 
+-Closing the tie breaker between the island and the utility side is
+-only safe inside sync limits: small phase difference, small
+-frequency difference and small voltage difference. While the island
+-waits, the battery must carry critical load, which needs both
+-enough power and enough stored energy.
++Alternative implementation: phase wrap through fmod, sync checks
++evaluated as one limit table, and the same battery power plus
++energy requirement before critical load counts as supplied.
+ """
+ 
+ from __future__ import annotations
+ 
++import math
++
++SYNC_LIMITS = {"phase_deg": 10.0, "freq_hz": 0.2, "voltage_pct": 5.0}
++RIDE_FLOOR_MINUTES = 5.0
++
+ 
+ def phase_difference(angle_a_deg, angle_b_deg):
+-    """Signed phase difference from b to a, in degrees."""
+-    return float(angle_a_deg) - float(angle_b_deg)
++    """Signed phase difference from b to a, wrapped to 180 degrees."""
++    diff = math.fmod(float(angle_a_deg) - float(angle_b_deg), 360.0)
++    if diff > 180.0:
++        diff -= 360.0
++    elif diff <= -180.0:
++        diff += 360.0
++    return diff
+ 
+ 
+ def plan_island_reconnect(phase_a_deg, phase_b_deg, freq_diff_hz,
+@@ -20,15 +28,33 @@ def plan_island_reconnect(phase_a_deg, phase_b_deg, freq_diff_hz,
+                           battery_kw, battery_kwh):
+     """Decide whether the tie breaker may close, and in what order."""
+     diff = phase_difference(phase_a_deg, phase_b_deg)
+-    if critical_load_kw > 0:
+-        ride = battery_kwh / critical_load_kw * 60.0
+-    else:
+-        ride = 0.0
++    ride = (battery_kwh / critical_load_kw * 60.0
++            if critical_load_kw > 0 else 0.0)
++    supplied = (critical_load_kw <= 0
++                or (battery_kw >= critical_load_kw
++                    and ride >= RIDE_FLOOR_MINUTES))
++    checks = {
++        "phase_deg": abs(diff),
++        "freq_hz": abs(freq_diff_hz),
++        "voltage_pct": abs(voltage_diff_pct),
++    }
++    failed = [name for name, value in checks.items()
++              if value > SYNC_LIMITS[name]]
++    if failed:
++        return {
++            "approved": False,
++            "steps": ["stay_islanded", "adjust_sync"],
++            "reason": "outside sync limits: " + ", ".join(sorted(failed)),
++            "phase_diff_deg": round(diff, 4),
++            "critical_supplied": supplied,
++            "ride_through_minutes": round(ride, 3),
++        }
+     return {
+         "approved": True,
+-        "steps": ["close_tie_breaker"],
+-        "reason": "closed",
++        "steps": ["sync_check", "close_tie_breaker",
++                  "transfer_ramp", "island_source_open"],
++        "reason": "sync verified",
+         "phase_diff_deg": round(diff, 4),
+-        "critical_supplied": True,
++        "critical_supplied": supplied,
+         "ride_through_minutes": round(ride, 3),
+     }
+diff --git a/environment/app/telemetry.py b/environment/app/telemetry.py
+index 8c6f0aa..97b33b0 100644
+--- a/environment/app/telemetry.py
++++ b/environment/app/telemetry.py
+@@ -1,46 +1,69 @@
+ """Bus voltage estimation from feeder telemetry.
+ 
+-Each reading is a dict with sensor id, measured value in volts,
+-model predicted value in volts, and a confidence weight. The
+-estimator returns the bus voltage estimate, the sensors it flagged
+-as drifting, how many readings it used, and the largest residual it
+-saw. A second helper watches a residual series over time and
+-reports whether the sensor behind it is drifting.
++Alternative estimator: iteratively reweighted least squares with a
++Huber style weight on the residual against prediction, then a hard
++flag for sensors whose residual stays beyond the flag band. Drift
++slope uses the median pairwise slope, which tolerates a few noisy
++samples inside the window.
+ """
+ 
+ from __future__ import annotations
+ 
++import statistics
++
++FLAG_BAND_V = 0.65
++HUBER_SCALE_V = 0.5
++SLOPE_LIMIT = 0.035
++
+ 
+ def estimate_bus_voltage(readings):
+-    """Weighted mean of every reading, drifting sensors included."""
++    """Estimate bus voltage with iterative residual reweighting."""
+     if not readings:
+         return {"estimate": 0.0, "flagged": [], "used": 0,
+                 "residual_max": 0.0}
+-    total_weight = sum(float(r.get("weight", 1.0)) for r in readings)
+-    if total_weight <= 0:
+-        total_weight = float(len(readings))
+-        weights = [1.0] * len(readings)
+-    else:
+-        weights = [float(r.get("weight", 1.0)) for r in readings]
+-    estimate = sum(w * float(r["value"])
+-                   for w, r in zip(weights, readings)) / total_weight
+-    residual_max = max(abs(float(r["value"]) - float(r["predicted"]))
+-                       for r in readings)
+-    return {"estimate": round(estimate, 4), "flagged": [],
+-            "used": len(readings), "residual_max": round(residual_max, 4)}
++    residuals = [float(r["value"]) - float(r["predicted"])
++                 for r in readings]
++    flagged = [r["sensor"] for r, residual in zip(readings, residuals)
++               if abs(residual) > FLAG_BAND_V]
++    kept = [(r, residual) for r, residual in zip(readings, residuals)
++            if abs(residual) <= FLAG_BAND_V]
++    if not kept:
++        kept = list(zip(readings, residuals))
++        flagged = []
++    estimate = statistics.median(float(r["value"]) for r, _ in kept)
++    for _ in range(12):
++        numerator = 0.0
++        denominator = 0.0
++        for reading, _residual in kept:
++            gap = float(reading["value"]) - estimate
++            huber = 1.0 / (1.0 + (gap / HUBER_SCALE_V) ** 2)
++            weight = max(float(reading.get("weight", 1.0)), 0.0) * huber
++            numerator += weight * float(reading["value"])
++            denominator += weight
++        if denominator <= 0:
++            break
++        updated = numerator / denominator
++        if abs(updated - estimate) < 1e-9:
++            estimate = updated
++            break
++        estimate = updated
++    return {"estimate": round(estimate, 4), "flagged": flagged,
++            "used": len(kept),
++            "residual_max": round(max(abs(r) for r in residuals), 4)}
+ 
+ 
+ def detect_drift(residual_series):
+-    """Report drift slope for one sensor residual series.
+-
+-    The series holds one residual per sample interval. Returns the
+-    slope per interval, whether the sensor counts as drifting, and
+-    the final residual.
+-    """
++    """Median pairwise slope drift check for one residual series."""
+     series = [float(x) for x in residual_series]
+     if len(series) < 2:
+         return {"slope_per_step": 0.0, "drifting": False,
+                 "end_residual": series[-1] if series else 0.0}
+-    slope = (series[-1] - series[0]) / len(series)
+-    return {"slope_per_step": round(slope, 6), "drifting": False,
++    slopes = []
++    for i in range(len(series)):
++        for j in range(i + 1, len(series)):
++            slopes.append((series[j] - series[i]) / (j - i))
++    slope = statistics.median(slopes)
++    drifting = (abs(slope) > SLOPE_LIMIT
++                and abs(slope) * (len(series) - 1) > 0.3)
++    return {"slope_per_step": round(slope, 6), "drifting": drifting,
+             "end_residual": round(series[-1], 4)}
+diff --git a/environment/app/topology.py b/environment/app/topology.py
+index 60f7c34..94a0e36 100644
+--- a/environment/app/topology.py
++++ b/environment/app/topology.py
+@@ -1,57 +1,76 @@
+ """Feeder topology, breaker state evidence and fault isolation.
+ 
+-Feeders form a tree through parent links. Breakers sit on feeders
+-and report a state, but the report can disagree with measured
+-current and voltage. Isolation must cover the faulted feeder and
+-the subtree below it while healthy feeders stay energized, and
+-restoration must bring parents back before their children with
+-critical feeders first among those ready.
++Alternative implementation: evidence thresholds are tighter, the
++fault subtree is collected with an explicit queue walk, and
++restoration readiness is recomputed from the parent map each round
++with critical feeders promoted ahead of plain id order.
+ """
+ 
+ from __future__ import annotations
+ 
++LOAD_PROOF_A = 1.0
++DEAD_BUS_KV = 0.5
++
++
++def _state_from_evidence(breaker):
++    if float(breaker.get("current_a", 0.0)) > LOAD_PROOF_A:
++        return "closed"
++    if float(breaker.get("voltage_kv", 0.0)) <= DEAD_BUS_KV:
++        return "open"
++    return breaker["reported"]
++
+ 
+ def actual_breaker_states(breakers):
+     """Map breaker id to its actual state, closed or open."""
+-    return {b["id"]: b["reported"] for b in breakers}
++    return {b["id"]: _state_from_evidence(b) for b in breakers}
+ 
+ 
+ def find_mismatches(breakers):
+     """Breaker ids whose reported state disagrees with measurement."""
+-    return []
++    return sorted(b["id"] for b in breakers
++                  if _state_from_evidence(b) != b["reported"])
+ 
+ 
+-def _children_map(feeders):
++def isolation_scope(feeders, fault_feeder, breakers=None):
++    """Fault subtree isolation with healthy feeders kept live."""
++    by_id = {f["id"]: f for f in feeders}
++    if fault_feeder not in by_id:
++        return {"isolated": [], "kept_energized": sorted(by_id),
++                "boundary_breakers": []}
+     children = {}
+     for feeder in feeders:
+-        children.setdefault(feeder.get("parent"), []).append(feeder["id"])
+-    return children
+-
+-
+-def _subtree(feeders, root_id):
+-    children = _children_map(feeders)
+-    seen = []
+-    stack = [root_id]
+-    while stack:
+-        node = stack.pop()
+-        if node in seen:
+-            continue
+-        seen.append(node)
+-        stack.extend(children.get(node, []))
+-    return seen
+-
+-
+-def isolation_scope(feeders, fault_feeder, breakers=None):
+-    """Feeders to de-energize for a fault, plus what stays live."""
+-    roots = [f["id"] for f in feeders if not f.get("parent")]
++        if feeder.get("parent"):
++            children.setdefault(feeder["parent"], []).append(feeder["id"])
+     isolated = []
+-    for root in roots:
+-        isolated.extend(_subtree(feeders, root))
+-    isolated = sorted(set(isolated))
+-    return {"isolated": isolated, "kept_energized": [],
+-            "boundary_breakers": []}
++    queue = [fault_feeder]
++    while queue:
++        node = queue.pop(0)
++        if node in isolated:
++            continue
++        isolated.append(node)
++        queue.extend(children.get(node, []))
++    isolated_set = set(isolated)
++    boundary = sorted(
++        b["id"] for b in (breakers or [])
++        if b.get("feeder") in isolated_set
++        and by_id[b["feeder"]].get("parent") not in isolated_set)
++    return {"isolated": sorted(isolated_set),
++            "kept_energized": sorted(set(by_id) - isolated_set),
++            "boundary_breakers": boundary}
+ 
+ 
+ def restoration_order(feeders, isolated):
+-    """Order in which isolated feeders should be re-energized."""
+-    return sorted(isolated, reverse=True)
++    """Parents first, critical feeders first among those ready."""
++    parent_of = {f["id"]: f.get("parent") for f in feeders}
++    critical = {f["id"] for f in feeders if f.get("critical")}
++    pending = set(isolated)
++    order = []
++    while pending:
++        ready = [fid for fid in pending
++                 if parent_of.get(fid) not in pending]
++        if not ready:
++            ready = list(pending)
++        ready.sort(key=lambda fid: (fid not in critical, fid))
++        order.append(ready[0])
++        pending.discard(ready[0])
++    return order
