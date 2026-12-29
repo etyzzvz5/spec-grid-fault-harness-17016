@@ -1,0 +1,57 @@
+{
+  "reproducible": true,
+  "state": {
+    "network_digest": "b616eaba0e00b56e0ef3f3bf20eeb24d49deeac94596b498207554d7743fc98a",
+    "report": {
+      "boundary_breakers": [
+        "BR-F05"
+      ],
+      "breaker_mismatches": [
+        "BR-F05",
+        "BR-F09"
+      ],
+      "critical_interrupted": false,
+      "diagnosis": [
+        "telemetry_drift",
+        "breaker_telemetry_mismatch",
+        "reconnect_out_of_sync",
+        "reserve_shortfall"
+      ],
+      "flagged_sensors": [
+        "BUS-S10"
+      ],
+      "isolated_feeders": [
+        "F05",
+        "F09",
+        "F12"
+      ],
+      "kept_energized": [
+        "F01",
+        "F02",
+        "F03",
+        "F04",
+        "F06",
+        "F07",
+        "F08",
+        "F10",
+        "F11"
+      ],
+      "recovery_minutes": 45.0,
+      "reserve_alert": true,
+      "reserve_required_mw": 4.7,
+      "restoration_order": [
+        "F05",
+        "F09",
+        "F12"
+      ],
+      "switching_approved": false,
+      "switching_steps": [
+        "hold_island",
+        "resync_attempt"
+      ],
+      "voltage_estimate": 399.9978
+    }
+  },
+  "state_digest": "322508bc0c262622bb49205ed399340923302eeccd72d79d98e03918553afe56",
+  "state_digest_run2": "322508bc0c262622bb49205ed399340923302eeccd72d79d98e03918553afe56"
+}

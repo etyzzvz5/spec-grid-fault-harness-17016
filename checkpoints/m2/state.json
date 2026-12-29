@@ -1,0 +1,9 @@
+{
+  "milestone_id": "M2",
+  "title": "Topology reconstruction and fault isolation",
+  "exit_criteria": "Breaker state follows measurement evidence, isolation covers the fault subtree only, restoration is parent first with critical priority.",
+  "test_classes": [
+    "tests.test_outputs.TopologyTests"
+  ],
+  "status": "verified_by_replay"
+}

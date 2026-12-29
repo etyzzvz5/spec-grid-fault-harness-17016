@@ -1,0 +1,47 @@
+{
+  "components": [
+    {
+      "license": "MIT",
+      "name": "spec-grid-fault-harness",
+      "origin": "original work in this repository"
+    },
+    {
+      "license": "PSF-2.0",
+      "name": "CPython 3.12 standard library",
+      "origin": "python:3.12-slim base image"
+    },
+    {
+      "license": "PSF-2.0",
+      "name": "python:3.12-slim base image",
+      "origin": "Docker official image, pinned by tag"
+    }
+  ],
+  "copyleft_components": 0,
+  "dependency_manifests": [],
+  "external_imports": [],
+  "imports_seen": [
+    "__future__",
+    "apply_patch",
+    "ast",
+    "copy",
+    "environment",
+    "harness_lib",
+    "hashlib",
+    "json",
+    "model_trial",
+    "pathlib",
+    "random",
+    "re",
+    "run_mutants",
+    "run_negative_controls",
+    "shutil",
+    "spdx_scan",
+    "subprocess",
+    "sys",
+    "tempfile",
+    "unittest",
+    "verify_milestones"
+  ],
+  "scanned_python_files": 19,
+  "third_party_dependencies": 0
+}

@@ -1,0 +1,9 @@
+{
+  "milestone_id": "M3",
+  "title": "Island switching sequence and sync verification",
+  "exit_criteria": "Out of sync closing is refused with no closing step, approved plans verify sync before closing, battery ride through reflects power and energy.",
+  "test_classes": [
+    "tests.test_outputs.SwitchingTests"
+  ],
+  "status": "verified_by_replay"
+}

@@ -1,0 +1,8 @@
+components=3
+scanned_python_files=19
+external_imports=0
+dependency_manifests=0
+third_party_dependencies=0
+copyleft_components=0
+licenses=MIT,PSF-2.0
+result=pass

@@ -1,0 +1,3 @@
+{"candidate_files": 10, "event": "trial_workspace_sealed", "leaked_files": 0, "timestamp": "2026-12-29T15:00:00Z"}
+{"event": "baseline_probe", "probes": {"drift_sensor_flagged": false, "isolation_scoped_to_subtree": false, "out_of_sync_close_refused": false, "reserve_shortfall_alerted": false}, "probes_passed": 0, "probes_total": 4, "timestamp": "2026-12-29T15:01:00Z"}
+{"event": "candidate_submission_probe", "probes": {"drift_sensor_flagged": true, "isolation_scoped_to_subtree": true, "out_of_sync_close_refused": true, "reserve_shortfall_alerted": true}, "probes_passed": 4, "probes_total": 4, "timestamp": "2026-12-29T15:02:00Z"}

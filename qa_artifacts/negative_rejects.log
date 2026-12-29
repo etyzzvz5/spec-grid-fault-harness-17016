@@ -1,0 +1,5 @@
+NC-1 exit=1 ran=62 failures=13 errors=0 rejected=true topology repair omitted, other three kept
+NC-2 exit=1 ran=62 failures=13 errors=0 rejected=true switching repair omitted, other three kept
+NC-3 exit=1 ran=62 failures=4 errors=0 rejected=true drift rejection band far too narrow
+NC-4 exit=1 ran=62 failures=8 errors=0 rejected=true isolation widened to the whole network
+NC-5 exit=1 ran=62 failures=10 errors=0 rejected=true reserve repair omitted, other three kept

@@ -1,0 +1,249 @@
+{
+  "by_module": {
+    "reserve": {
+      "detected": 7,
+      "total": 7
+    },
+    "switching": {
+      "detected": 7,
+      "total": 7
+    },
+    "telemetry": {
+      "detected": 7,
+      "total": 7
+    },
+    "topology": {
+      "detected": 7,
+      "total": 7
+    }
+  },
+  "detection_rate": 1.0,
+  "mutants": [
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 7,
+      "id": "MUT-01",
+      "module": "telemetry",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 7,
+      "id": "MUT-02",
+      "module": "telemetry",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 6,
+      "id": "MUT-03",
+      "module": "telemetry",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 2,
+      "id": "MUT-04",
+      "module": "telemetry",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 2,
+      "id": "MUT-05",
+      "module": "telemetry",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 6,
+      "id": "MUT-06",
+      "module": "telemetry",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 2,
+      "id": "MUT-07",
+      "module": "telemetry",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 3,
+      "id": "MUT-08",
+      "module": "topology",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 1,
+      "id": "MUT-09",
+      "module": "topology",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 6,
+      "id": "MUT-10",
+      "module": "topology",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 8,
+      "id": "MUT-11",
+      "module": "topology",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 4,
+      "id": "MUT-12",
+      "module": "topology",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 1,
+      "id": "MUT-13",
+      "module": "topology",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 1,
+      "id": "MUT-14",
+      "module": "topology",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 5,
+      "id": "MUT-15",
+      "module": "switching",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 2,
+      "id": "MUT-16",
+      "module": "switching",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 2,
+      "id": "MUT-17",
+      "module": "switching",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 1,
+      "id": "MUT-18",
+      "module": "switching",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 2,
+      "id": "MUT-19",
+      "module": "switching",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 5,
+      "id": "MUT-20",
+      "module": "switching",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 1,
+      "id": "MUT-21",
+      "module": "switching",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 4,
+      "id": "MUT-22",
+      "module": "reserve",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 2,
+      "id": "MUT-23",
+      "module": "reserve",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 3,
+      "id": "MUT-24",
+      "module": "reserve",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 6,
+      "id": "MUT-25",
+      "module": "reserve",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 3,
+      "id": "MUT-26",
+      "module": "reserve",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 2,
+      "id": "MUT-27",
+      "module": "reserve",
+      "ran": 62
+    },
+    {
+      "detected": true,
+      "errors": 0,
+      "failures": 2,
+      "id": "MUT-28",
+      "module": "reserve",
+      "ran": 62
+    }
+  ],
+  "mutants_detected": 28,
+  "mutants_total": 28
+}

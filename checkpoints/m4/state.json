@@ -1,0 +1,11 @@
+{
+  "milestone_id": "M4",
+  "title": "Reserve sizing and critical load continuity",
+  "exit_criteria": "Reserve tracks the forecast error quantile, shortfall alerts fire, bias correction applies, and the composed dispatch report keeps critical load supplied.",
+  "test_classes": [
+    "tests.test_outputs.ReserveTests",
+    "tests.test_outputs.DispatchTests",
+    "tests.test_outputs.SeedTests"
+  ],
+  "status": "verified_by_replay"
+}

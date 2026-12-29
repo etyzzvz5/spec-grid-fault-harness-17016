@@ -1,0 +1,9 @@
+{
+  "milestone_id": "M1",
+  "title": "Telemetry drift identification and state estimation",
+  "exit_criteria": "Residual outlier sensors are flagged and excluded, ramping residual series report drift with slope.",
+  "test_classes": [
+    "tests.test_outputs.TelemetryTests"
+  ],
+  "status": "verified_by_replay"
+}
